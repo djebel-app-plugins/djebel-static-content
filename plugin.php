@@ -125,9 +125,20 @@ class Djebel_Plugin_Static_Content
 
                     return $res_obj;
                 }
+
+                $error_params = [
+                    'code' => 404,
+                ];
+
+                $page_obj->setError($error_params);
+
+                $res_obj->msg = 'Post not found';
+
+                return $res_obj;
             }
 
             $res_obj->msg = 'No content file found';
+
             return $res_obj;
         }
 
