@@ -358,6 +358,7 @@ class Djebel_Plugin_Static_Content
             $ext = $params['ext'];
         } else {
             $ext = Dj_App_File_Util::getExt($file);
+            $ext = Dj_App_File_Util::normalizeExt($ext);
         }
 
         // Load based on file type

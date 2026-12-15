@@ -118,6 +118,39 @@ class Djebel_Plugin_Static_Content_Test extends TestCase
     }
 
     /**
+     * Points the site content dir at the committed pages.
+     * @param string $site_content_dir
+     * @return string
+     */
+    public static function filterSiteContentDir($site_content_dir)
+    {
+        $site_content_dir = __DIR__ . '/data/site_content';
+
+        return $site_content_dir;
+    }
+
+    /**
+     * Pins that a content file whose extension is written in capitals still runs as PHP. Read as
+     * text instead, its source would go out to the visitor.
+     */
+    public function testLoadContentFileRunsAnUpperCasePhpFile()
+    {
+        Dj_App_Hooks::addFilter('app.core.request.web_path', ['Djebel_Plugin_Static_Content_Test', 'filterRootWebPath']);
+        Dj_App_Hooks::addFilter('app.plugin.static_content.site_content_dir', ['Djebel_Plugin_Static_Content_Test', 'filterSiteContentDir']);
+
+        $load_params = [
+            'file' => __DIR__ . '/data/site_content/page.PHP',
+        ];
+
+        $content = $this->plugin_obj->loadContentFile($load_params);
+        $is_dir_filter_removed = Dj_App_Hooks::removeFilter('app.plugin.static_content.site_content_dir', ['Djebel_Plugin_Static_Content_Test', 'filterSiteContentDir']);
+
+        $this->assertTrue($is_dir_filter_removed, 'the site content dir listener came off');
+        $this->assertStringContainsString('PAGE RAN', $content, 'the file ran');
+        $this->assertStringNotContainsString('<?php', $content, 'its source did not go out');
+    }
+
+    /**
      * Renders the single-post page for one hash, with the listeners in place only for the call.
      * The web path filter stays, for tearDown to take off.
      * @param string|array $hash_id
