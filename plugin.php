@@ -818,9 +818,24 @@ class Djebel_Plugin_Static_Content
         // Check per-collection cache TTL first, fall back to global, then default (4 hours)
         $default_cache_ttl = $options_obj->get('plugins.djebel-static-content.cache_ttl');
         $cache_ttl = $options_obj->get("plugins.djebel-static-content.{$content_id}.cache_ttl", $default_cache_ttl);
-        $cache_ttl = empty($cache_ttl) ? 4 * 60 * 60 : $cache_ttl;
+        $cache_ttl = empty($cache_ttl) ? 4 * 60 * 60 : (int) $cache_ttl;
 
-        $cache_params = ['plugin' => $this->plugin_id, 'ttl' => (int) $cache_ttl, 'enabled' => $cache_enabled];
+        $cache_params = ['plugin' => $this->plugin_id, 'ttl' => $cache_ttl, 'enabled' => $cache_enabled];
+
+        // Taken before the posts are read, so one edited in between is seen on the next visit. This
+        // file counts too: an update of the plugin can change what it makes of the same posts.
+        if ($cache_enabled) {
+            $source_files = [ __FILE__, ];
+            $scan_dirs = $this->getScanDirectories($params);
+
+            foreach ($scan_dirs as $scan_dir) {
+                $content_files = $this->scanMarkdownFiles($scan_dir);
+                $source_files = array_merge($source_files, $content_files);
+            }
+
+            $cache_params['stamp'] = Dj_App_File_Util::generateFilesStamp($source_files);
+        }
+
         $cached_data = Dj_App_Cache::get($cache_key, $cache_params);
 
         if (!empty($cached_data)) {

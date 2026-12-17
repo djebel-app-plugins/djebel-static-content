@@ -9,6 +9,8 @@ use PHPUnit\Framework\TestCase;
 class Djebel_Plugin_Static_Content_Test extends TestCase
 {
     private $plugin_obj;
+    private $test_dir = '';
+    private $build_count = 0;
 
     protected function setUp(): void
     {
@@ -408,6 +410,114 @@ class Djebel_Plugin_Static_Content_Test extends TestCase
         }
 
         $this->assertNotEmpty($content_data['introduction']['url']);
+    }
+
+    /**
+     * The listeners of the cache test: posts and cache both in the test's own dir.
+     * @param array $scan_dirs
+     * @return array
+     */
+    public function filterTestScanDirs($scan_dirs)
+    {
+        $scan_dirs = [ $this->test_dir . '/posts', ];
+
+        return $scan_dirs;
+    }
+
+    /**
+     * @param string $cache_dir
+     * @return string
+     */
+    public function filterTestCacheDir($cache_dir)
+    {
+        $cache_dir = $this->test_dir . '/cache';
+
+        return $cache_dir;
+    }
+
+    /**
+     * Counts how often the list is built: the filter runs only then, never on a cached one.
+     * @param array $content_data
+     * @return array
+     */
+    public function filterCountedData($content_data)
+    {
+        $this->build_count++;
+
+        return $content_data;
+    }
+
+    /**
+     * Pins that a listing follows its files while the cache is on: a post in a sub-dir that was
+     * edited, one that was added and one that was deleted all show on the next visit. While nothing
+     * changed the list is not built again.
+     */
+    public function testGetContentDataFollowsTheFiles()
+    {
+        $dir_params = [ 'prefix' => 'djebel_static_content_test', 'ext' => '', ];
+        $this->test_dir = Dj_App_File_Util::generateTempFile($dir_params);
+        $first_file = $this->test_dir . '/posts/2026/12/first.md';
+        $second_file = $this->test_dir . '/posts/2026/12/second.md';
+
+        Dj_App_Hooks::addFilter('app.core.request.web_path', ['Djebel_Plugin_Static_Content_Test', 'filterRootWebPath']);
+        Dj_App_Hooks::addFilter('app.plugin.static_content.scan_dirs', [$this, 'filterTestScanDirs']);
+        Dj_App_Hooks::addFilter('app.cache.dir', [$this, 'filterTestCacheDir']);
+        Dj_App_Hooks::addFilter('app.plugin.static_content.data', [$this, 'filterCountedData']);
+        Dj_App_Hooks::addFilter('app.plugins.markdown.parse_front_matter', ['Djebel_Plugin_Static_Content_Test', 'filterParseFrontMatter']);
+
+        $data_params = [ 'content_id' => 'blog', ];
+        $hashes = [];
+
+        try {
+            $first_write = Dj_App_File_Util::write($first_file, "hash: aaaaaaaaaaaa\n");
+            $content_data = $this->plugin_obj->getContentData($data_params);
+            $hashes['start'] = array_keys($content_data);
+
+            $content_data = $this->plugin_obj->getContentData($data_params);
+            $hashes['nothing changed'] = array_keys($content_data);
+            $unchanged_build_count = $this->build_count;
+
+            $edited_write = Dj_App_File_Util::write($first_file, "hash: dddddddddddd\nЕдин ред повече\n");
+            $content_data = $this->plugin_obj->getContentData($data_params);
+            $hashes['edited'] = array_keys($content_data);
+
+            $second_write = Dj_App_File_Util::write($second_file, "hash: eeeeeeeeeeee\n");
+            $content_data = $this->plugin_obj->getContentData($data_params);
+            $hashes['added'] = array_keys($content_data);
+
+            $delete_res_obj = Dj_App_File_Util::delete($first_file);
+            $content_data = $this->plugin_obj->getContentData($data_params);
+            $hashes['deleted'] = array_keys($content_data);
+        } finally {
+            $is_scan_removed = Dj_App_Hooks::removeFilter('app.plugin.static_content.scan_dirs', [$this, 'filterTestScanDirs']);
+            $is_cache_removed = Dj_App_Hooks::removeFilter('app.cache.dir', [$this, 'filterTestCacheDir']);
+            $is_count_removed = Dj_App_Hooks::removeFilter('app.plugin.static_content.data', [$this, 'filterCountedData']);
+            $is_parser_removed = Dj_App_Hooks::removeFilter('app.plugins.markdown.parse_front_matter', ['Djebel_Plugin_Static_Content_Test', 'filterParseFrontMatter']);
+            $rmdir_res_obj = Dj_App_File_Util::rmdir($this->test_dir);
+        }
+
+        $this->assertTrue($is_scan_removed, 'the scan listener came off');
+        $this->assertTrue($is_cache_removed, 'the cache dir listener came off');
+        $this->assertTrue($is_parser_removed, 'the front matter listener came off');
+        $this->assertTrue($rmdir_res_obj->isSuccess(), 'the test dir is removed');
+        $this->assertTrue($first_write->isSuccess(), 'the first post was written');
+        $this->assertTrue($is_count_removed, 'the count listener came off');
+        $this->assertSame(1, $unchanged_build_count, 'two visits with nothing changed build the list once');
+        $this->assertTrue($edited_write->isSuccess(), 'the first post was edited');
+        $this->assertTrue($second_write->isSuccess(), 'the second post was written');
+        $this->assertTrue($delete_res_obj->isSuccess(), 'the first post was deleted');
+
+        sort($hashes['added']);
+
+        $expected_hashes = [
+            'start' => [ 'aaaaaaaaaaaa', ],
+            'nothing changed' => [ 'aaaaaaaaaaaa', ],
+            'edited' => [ 'dddddddddddd', ],
+            'added' => [ 'dddddddddddd', 'eeeeeeeeeeee', ],
+            'deleted' => [ 'eeeeeeeeeeee', ],
+        ];
+
+        $this->assertSame($expected_hashes, $hashes);
     }
 
     /**

@@ -123,7 +123,8 @@ published to the SEO plugin.
 Add to the site's `app.ini`, `[plugins]` section:
 
 ```ini
-; Cache (global and per collection); ?dj_cache=0 bypasses per request
+; Cache (global and per collection); ?dj_cache=0 bypasses per request.
+; A post that is edited, added or deleted shows on the next visit whatever the ttl
 djebel-static-content.cache = 1
 djebel-static-content.blog.cache = 0
 djebel-static-content.cache_ttl = 14400
