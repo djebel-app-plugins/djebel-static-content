@@ -6,7 +6,7 @@ Serves static content from the filesystem: blog posts, documentation pages, and 
 
 **Dependency:** Requires `djebel-markdown` plugin for `.md` file processing (frontmatter parsing + markdown-to-HTML conversion).
 
-**Performance model:** listings/scans read only the first 2KB of each `.md` file (front matter + summary); the full file is read ONLY when a single page/post is actually rendered (the `full` ctx flag to the markdown parser).
+**Performance model:** listings/scans read each `.md` file only up to the line that closes its front matter (where the summary is); the full file is read ONLY when a single page/post is actually rendered (the `full` ctx flag to the markdown parser).
 
 ## Content Types
 
