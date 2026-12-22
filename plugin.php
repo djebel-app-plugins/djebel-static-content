@@ -20,6 +20,7 @@ requires: djebel-markdown
 
 $obj = Djebel_Plugin_Static_Content::getInstance();
 Dj_App_Hooks::addAction('app.core.init', [$obj, 'init']);
+Dj_App_Hooks::addFilter('app.plugin.static_content.page_file', [$obj, 'resolvePageFile']);
 
 class Djebel_Plugin_Static_Content
 {
@@ -181,6 +182,65 @@ class Djebel_Plugin_Static_Content
     }
 
     /**
+     * Resolve a single page slug without rendering or executing the file. A caller may show the
+     * source as it is, so only a published page inside the content folders is handed over.
+     * @param array $page_file An earlier match takes precedence.
+     * @param array $ctx Page slug in page_slug.
+     * @return array
+     */
+    public function resolvePageFile($page_file, $ctx = [])
+    {
+        if (!empty($page_file) || empty($ctx['page_slug']) || !is_string($ctx['page_slug'])) {
+            return $page_file;
+        }
+
+        $slug = Dj_App_String_Util::formatPageSlug($ctx['page_slug']);
+
+        if ($slug !== $ctx['page_slug']) {
+            return $page_file;
+        }
+
+        $options_obj = Dj_App_Options::getInstance();
+
+        if ($options_obj->isDisabled('plugins.djebel-static-content.site_content_enabled')) {
+            return $page_file;
+        }
+
+        $page_rec = $this->findContentFile($slug);
+
+        if (empty($page_rec)) {
+            return $page_file;
+        }
+
+        $real_file = $this->getRealContentFile($page_rec['file']);
+
+        if (empty($real_file)) {
+            return $page_file;
+        }
+
+        if ($page_rec['ext'] == 'md') {
+            $parse_ctx = [ 'file' => $real_file, ];
+            $parse_res_obj = Dj_App_Hooks::applyFilter('app.plugins.markdown.parse_front_matter', '', $parse_ctx);
+
+            // Front matter nobody could read may be marking a draft
+            if (!is_object($parse_res_obj) || $parse_res_obj->isError()) {
+                return $page_file;
+            }
+
+            $meta = $parse_res_obj->meta;
+            $status = empty($meta['status']) ? self::STATUS_PUBLISHED : $meta['status'];
+
+            if ($status != self::STATUS_PUBLISHED) {
+                return $page_file;
+            }
+        }
+
+        $page_rec['file'] = $real_file;
+
+        return $page_rec;
+    }
+
+    /**
      * Find content file matching the given path
      * Priority: {path}.{ext} > {path}/index.{ext}
      * Direct file checked first (most common case)
@@ -292,18 +352,13 @@ class Djebel_Plugin_Static_Content
     }
 
     /**
-     * Load and process content file
-     *
-     * @param array $params {
-     *     @type string $file Path to content file
-     *     @type string $ext File extension (optional, avoids recalculating)
-     * }
-     * @return string Processed content, empty on failure
+     * The real location of a content file, or an empty string when there is no such file or it sits
+     * outside this plugin's content folders.
+     * @param string $file
+     * @return string
      */
-    public function loadContentFile($params = [])
+    public function getRealContentFile($file)
     {
-        $file = empty($params['file']) ? '' : $params['file'];
-
         if (empty($file)) {
             return '';
         }
@@ -322,13 +377,14 @@ class Djebel_Plugin_Static_Content
         // Must use realpath() on allowed dirs too - compare canonical paths only
         // This ensures symlinks in either path can't bypass the security check
         // Early return pattern: check most common dir first, skip second check if found
+        // The slash after each dir keeps a neighbor out: site_content_old is not inside site_content
         $is_allowed = false;
         $site_content_dir = $this->getSiteContentDir();
 
         if (!empty($site_content_dir)) {
             $real_site_content_dir = realpath($site_content_dir);
 
-            if (!empty($real_site_content_dir) && (strpos($real_file, $real_site_content_dir) === 0)) {
+            if (!empty($real_site_content_dir) && (strpos($real_file, $real_site_content_dir . '/') === 0)) {
                 $is_allowed = true;
             }
         }
@@ -340,7 +396,7 @@ class Djebel_Plugin_Static_Content
             if (!empty($data_dir)) {
                 $real_data_dir = realpath($data_dir);
 
-                if (!empty($real_data_dir) && (strpos($real_file, $real_data_dir) === 0)) {
+                if (!empty($real_data_dir) && (strpos($real_file, $real_data_dir . '/') === 0)) {
                     $is_allowed = true;
                 }
             }
@@ -350,8 +406,28 @@ class Djebel_Plugin_Static_Content
             return '';
         }
 
+        return $real_file;
+    }
+
+    /**
+     * Load and process content file
+     *
+     * @param array $params {
+     *     @type string $file Path to content file
+     *     @type string $ext File extension (optional, avoids recalculating)
+     * }
+     * @return string Processed content, empty on failure
+     */
+    public function loadContentFile($params = [])
+    {
+        $file = empty($params['file']) ? '' : $params['file'];
+
         // Use canonical path for all subsequent operations
-        $file = $real_file;
+        $file = $this->getRealContentFile($file);
+
+        if (empty($file)) {
+            return '';
+        }
 
         // Use passed extension or calculate if not provided
         if (!empty($params['ext'])) {

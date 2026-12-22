@@ -79,7 +79,7 @@ class Djebel_Plugin_Static_Content_Test extends TestCase
 
     /**
      * Stands in for the markdown plugin, which this suite does not load: the whole file is the
-     * content, and the id lines are the only front matter read.
+     * content, and the id and status lines are the only front matter read.
      * @param string $content
      * @param array $ctx
      * @return Dj_App_Result
@@ -91,9 +91,9 @@ class Djebel_Plugin_Static_Content_Test extends TestCase
         $meta = [];
         $matches = [];
 
-        // A line that is only an id field, the value optionally in [brackets], which front matter
-        // parsing turns into an array. Matches "hash: abc123" and "id: [abc]", not "a hash: abc".
-        if (preg_match_all('/^(hash_id|hash|id):\s*(\[?)(\w+)\]?\s*$/m', $read_res->output, $matches, PREG_SET_ORDER)) {
+        // A line that is only an id or status field, the value optionally in [brackets], which front
+        // matter parsing turns into an array. Matches "hash: abc123" and "id: [abc]", not "a hash: abc".
+        if (preg_match_all('/^(hash_id|hash|id|status):\s*(\[?)(\w+)\]?\s*$/m', $read_res->output, $matches, PREG_SET_ORDER)) {
             foreach ($matches as $id_line) {
                 $field_name = $id_line[1];
                 $meta[$field_name] = empty($id_line[2]) ? $id_line[3] : [ $id_line[3], ];
@@ -103,6 +103,22 @@ class Djebel_Plugin_Static_Content_Test extends TestCase
         $res_obj->meta = $meta;
         $res_obj->content = $read_res->output;
         $res_obj->status(true);
+
+        return $res_obj;
+    }
+
+    /**
+     * Stands in for a markdown plugin that could not read the front matter: it reports an error and
+     * no status at all.
+     * @param string $content
+     * @param array $ctx
+     * @return Dj_App_Result
+     */
+    public static function filterBrokenFrontMatter($content, $ctx = [])
+    {
+        $res_obj = new Dj_App_Result();
+        $res_obj->meta = [];
+        $res_obj->msg('The front matter could not be read');
 
         return $res_obj;
     }
@@ -129,6 +145,117 @@ class Djebel_Plugin_Static_Content_Test extends TestCase
         $site_content_dir = __DIR__ . '/data/site_content';
 
         return $site_content_dir;
+    }
+
+    /**
+     * A public page lookup uses the configured directory and directory index fallback, and hands
+     * over only a published page: not a draft, nor any page whose front matter nobody can read.
+     */
+    public function testResolvePageFile()
+    {
+        try {
+            $options_obj = Dj_App_Options::getInstance();
+            $saved_options = $options_obj->getAll();
+            Dj_App_Hooks::addFilter('app.core.request.web_path', [static::class, 'filterRootWebPath']);
+            Dj_App_Hooks::addFilter('app.plugin.static_content.site_content_dir', [static::class, 'filterSiteContentDir']);
+
+            $ctx = [ 'page_slug' => 'guide', ];
+            $filter = 'app.plugin.static_content.page_file';
+            $unread = Dj_App_Hooks::applyFilter($filter, [], $ctx);
+            $this->assertEmpty($unread, 'no parser is there to rule out a draft');
+
+            Dj_App_Hooks::addFilter('app.plugins.markdown.parse_front_matter', [static::class, 'filterParseFrontMatter']);
+            $match = Dj_App_Hooks::applyFilter($filter, [], $ctx);
+            $this->assertSame(__DIR__ . '/data/site_content/guide/index.md', $match['file']);
+            $this->assertSame('md', $match['ext']);
+
+            $existing = [ 'file' => 'preferred.md', 'ext' => 'md', ];
+            $selected = Dj_App_Hooks::applyFilter($filter, $existing, $ctx);
+            $this->assertSame($existing, $selected);
+
+            $refused_slugs = [ 'missing', 'draft_page', '../single_post/introduction', [ 'guide', ], '', ];
+
+            foreach ($refused_slugs as $slug) {
+                $input = [ 'page_slug' => $slug, ];
+                $refused = Dj_App_Hooks::applyFilter($filter, [], $input);
+                $this->assertEmpty($refused);
+            }
+
+            $is_parser_swapped = Dj_App_Hooks::removeFilter('app.plugins.markdown.parse_front_matter', [static::class, 'filterParseFrontMatter']);
+            Dj_App_Hooks::addFilter('app.plugins.markdown.parse_front_matter', [static::class, 'filterBrokenFrontMatter']);
+            $unparsed = Dj_App_Hooks::applyFilter($filter, [], $ctx);
+            $is_broken_removed = Dj_App_Hooks::removeFilter('app.plugins.markdown.parse_front_matter', [static::class, 'filterBrokenFrontMatter']);
+            Dj_App_Hooks::addFilter('app.plugins.markdown.parse_front_matter', [static::class, 'filterParseFrontMatter']);
+            $this->assertTrue($is_parser_swapped);
+            $this->assertTrue($is_broken_removed);
+            $this->assertEmpty($unparsed, 'front matter the parser could not read');
+
+            $settings = [ 'site_content_enabled' => 0, ];
+            $options = [ 'plugins' => [ 'djebel_static_content' => $settings, ], ];
+            $options_obj->setData($options);
+            $disabled = Dj_App_Hooks::applyFilter($filter, [], $ctx);
+            $this->assertEmpty($disabled);
+        } finally {
+            $options_obj->setData($saved_options);
+            $is_dir_removed = Dj_App_Hooks::removeFilter('app.plugin.static_content.site_content_dir', [static::class, 'filterSiteContentDir']);
+            $is_parser_removed = Dj_App_Hooks::removeFilter('app.plugins.markdown.parse_front_matter', [static::class, 'filterParseFrontMatter']);
+            $this->assertTrue($is_dir_removed);
+            $this->assertTrue($is_parser_removed);
+        }
+    }
+
+    /**
+     * Pins that a page which is a link to a file outside the content folder is never handed over:
+     * the lookup finds the link, and a caller could print the file it points at. The plugin keeps
+     * the content folder of its first lookup, so the link is made in the folder every test shares,
+     * and removed again.
+     */
+    public function testResolvePageFileRefusesALinkOutside()
+    {
+        $link_file = __DIR__ . '/data/site_content/link_to_outside.md';
+
+        try {
+            Dj_App_Hooks::addFilter('app.core.request.web_path', [static::class, 'filterRootWebPath']);
+            Dj_App_Hooks::addFilter('app.plugin.static_content.site_content_dir', [static::class, 'filterSiteContentDir']);
+            Dj_App_Hooks::addFilter('app.plugins.markdown.parse_front_matter', [static::class, 'filterParseFrontMatter']);
+
+            $is_linked = symlink('../site_content_old/page.md', $link_file);
+            $this->assertTrue($is_linked);
+
+            $ctx = [ 'page_slug' => 'link_to_outside', ];
+            $page_rec = Dj_App_Hooks::applyFilter('app.plugin.static_content.page_file', [], $ctx);
+            $this->assertEmpty($page_rec);
+        } finally {
+            $is_dir_removed = Dj_App_Hooks::removeFilter('app.plugin.static_content.site_content_dir', [static::class, 'filterSiteContentDir']);
+            $is_parser_removed = Dj_App_Hooks::removeFilter('app.plugins.markdown.parse_front_matter', [static::class, 'filterParseFrontMatter']);
+            $delete_res = Dj_App_File_Util::delete($link_file);
+            $this->assertTrue($is_dir_removed && $is_parser_removed);
+            $this->assertTrue($delete_res->isSuccess());
+        }
+    }
+
+    /**
+     * Pins that only a file inside the content folders is opened. The folder beside site_content
+     * shares the start of its name, which a compare without the slash would let through.
+     */
+    public function testGetRealContentFile()
+    {
+        Dj_App_Hooks::addFilter('app.core.request.web_path', [static::class, 'filterRootWebPath']);
+        Dj_App_Hooks::addFilter('app.plugin.static_content.site_content_dir', [static::class, 'filterSiteContentDir']);
+
+        $data_dir = __DIR__ . '/data';
+        $inside_file = $this->plugin_obj->getRealContentFile($data_dir . '/site_content/../site_content/draft_page.md');
+        $neighbor_file = $this->plugin_obj->getRealContentFile($data_dir . '/site_content_old/page.md');
+        $outside_file = $this->plugin_obj->getRealContentFile($data_dir . '/single_post/introduction.md');
+        $missing_file = $this->plugin_obj->getRealContentFile($data_dir . '/site_content/missing.md');
+        $is_dir_removed = Dj_App_Hooks::removeFilter('app.plugin.static_content.site_content_dir', [static::class, 'filterSiteContentDir']);
+
+        $this->assertTrue($is_dir_removed, 'the site content dir listener came off');
+        $this->assertSame($data_dir . '/site_content/draft_page.md', $inside_file);
+        $this->assertFileExists($data_dir . '/site_content_old/page.md');
+        $this->assertEmpty($neighbor_file, 'a folder whose name only starts the same is outside');
+        $this->assertEmpty($outside_file);
+        $this->assertEmpty($missing_file);
     }
 
     /**
