@@ -648,22 +648,40 @@ class Djebel_Plugin_Static_Content_Test extends TestCase
     }
 
     /**
-     * Pins the line the scan leaves for a post with no hash, which is how its author finds out why
-     * it has no link. Only what the scan appends is read back.
+     * Pins both things the content guide promises for a post with no hash: it is listed with no
+     * link, and the scan logs a warning naming its file, which is how its author finds out why.
+     * The warning goes to a log file of this test's own, so the site's app log is never written.
      */
-    public function testGetContentDataLogsAPostWithNoHash()
+    public function testGetContentDataListsAPostWithNoHashWithoutALink()
     {
-        $log_file = Dj_App_Log::file();
-        $log_size_before = is_file($log_file) ? filesize($log_file) : 0;
+        $original_log_file = Dj_App_Log::file();
+        $temp_file_params = [ 'prefix' => 'dj_static_content_test', 'ext' => 'log', ];
+        $test_log_file = Dj_App_File_Util::generateTempFile($temp_file_params);
 
-        $data_params = [ 'content_id' => 'blog', ];
-        $call_args = [ $data_params, ];
-        $this->assertNotEmpty($this->callOverCommittedPosts('getContentData', $call_args));
+        try {
+            $active_log_file = Dj_App_Log::file($test_log_file);
 
-        $read_res = Dj_App_File_Util::readPartially($log_file, 8192, $log_size_before);
+            $data_params = [ 'content_id' => 'blog', ];
+            $call_args = [ $data_params, ];
+            $content_data = $this->callOverCommittedPosts('getContentData', $call_args);
+            $log_read_res_obj = Dj_App_File_Util::read($test_log_file);
+        } finally {
+            $restored_log_file = Dj_App_Log::file($original_log_file);
+            $log_delete_res_obj = Dj_App_File_Util::delete($test_log_file);
+        }
 
-        $this->assertStringContainsString('introduction.md', $read_res->output);
-        $this->assertStringNotContainsString('front_matter_hash.md', $read_res->output);
+        $this->assertSame($test_log_file, $active_log_file, 'the scan wrote to the test log');
+        $this->assertSame($original_log_file, $restored_log_file, 'the app log was switched back');
+        $this->assertTrue($log_delete_res_obj->isSuccess(), 'the test log file was removed');
+
+        $this->assertArrayHasKey('introduction', $content_data);
+        $this->assertArrayHasKey('abc123def456', $content_data);
+        $this->assertEmpty($content_data['introduction']['url'], 'a post with no hash is listed with no link');
+        $this->assertNotEmpty($content_data['abc123def456']['url'], 'a post with a hash keeps its link');
+
+        $this->assertTrue($log_read_res_obj->isSuccess(), 'the warning was written to the test log');
+        $this->assertStringContainsString('introduction.md', $log_read_res_obj->output);
+        $this->assertStringNotContainsString('front_matter_hash.md', $log_read_res_obj->output);
     }
 
     /**
