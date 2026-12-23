@@ -22,7 +22,7 @@ URL-to-file mapping for static site pages. The URL path maps directly to a file 
 
 ## Where Content Lives
 
-All content is stored relative to the site root (`sites/djebel-live/`):
+All content is stored under the site's `dj-content/` dir, which is `public/dj-content/` in djebel's standard site layout:
 
 ```
 dj-content/data/app/plugins/djebel-static-content/

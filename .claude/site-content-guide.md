@@ -13,7 +13,7 @@ dj-content/data/app/plugins/djebel-static-content/site_content/
 
 ## Supported File Formats
 
-- `.html` - Primary format for site pages on this site (djebel-live convention)
+- `.html` - Plain HTML pages
 - `.md` - Markdown (processed by djebel-markdown plugin; front matter supported)
 - `.php` - PHP files (executed, output captured)
 
@@ -33,7 +33,7 @@ The URL path maps directly to a file in the language directory:
 
 The plugin tries each extension in priority order (`md`, `html`, `php` by default), then falls back to looking for an `index.{ext}` file in a matching directory.
 
-## Current Site Structure (English)
+## Example Site Structure (English)
 
 ```
 site_content/en/
