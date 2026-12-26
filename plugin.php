@@ -399,13 +399,13 @@ class Djebel_Plugin_Static_Content
     }
 
     /**
-     * Load and process content file
+     * Load and process content file. A Markdown page that is not published has no content.
      *
      * @param array $params {
      *     @type string $file Path to content file
      *     @type string $ext File extension (optional, avoids recalculating)
      * }
-     * @return string Processed content, empty on failure
+     * @return string Processed content, empty on failure and for a draft
      */
     public function loadContentFile($params = [])
     {
@@ -444,6 +444,13 @@ class Djebel_Plugin_Static_Content
             if (is_object($parse_res) && $parse_res->isSuccess()) {
                 $content = $parse_res->content;
                 $content_meta = $parse_res->meta;
+                $status = empty($content_meta['status']) ? self::STATUS_PUBLISHED : $content_meta['status'];
+
+                // Before the content filters, so none of them can put text on a page nobody may see
+                if ($status != self::STATUS_PUBLISHED) {
+                    return '';
+                }
+
                 $ctx['meta'] = $content_meta;
 
                 // Convert markdown to HTML

@@ -280,6 +280,39 @@ class Djebel_Plugin_Static_Content_Test extends TestCase
     }
 
     /**
+     * Pins that a draft page has no content to show, whoever knows its address, while a published
+     * page and one that names no status keep theirs.
+     */
+    public function testLoadContentFileSkipsADraftPage()
+    {
+        Dj_App_Hooks::addFilter('app.core.request.web_path', [static::class, 'filterRootWebPath']);
+        Dj_App_Hooks::addFilter('app.plugin.static_content.site_content_dir', [static::class, 'filterSiteContentDir']);
+        Dj_App_Hooks::addFilter('app.plugins.markdown.parse_front_matter', [static::class, 'filterParseFrontMatter']);
+
+        $data_dir = __DIR__ . '/data/site_content';
+
+        try {
+            $draft_params = [ 'file' => $data_dir . '/draft_page.md', ];
+            $draft_content = $this->plugin_obj->loadContentFile($draft_params);
+
+            $published_params = [ 'file' => $data_dir . '/published_page.md', ];
+            $published_content = $this->plugin_obj->loadContentFile($published_params);
+
+            $no_status_params = [ 'file' => $data_dir . '/no_status_page.md', ];
+            $no_status_content = $this->plugin_obj->loadContentFile($no_status_params);
+        } finally {
+            $is_dir_removed = Dj_App_Hooks::removeFilter('app.plugin.static_content.site_content_dir', [static::class, 'filterSiteContentDir']);
+            $is_parser_removed = Dj_App_Hooks::removeFilter('app.plugins.markdown.parse_front_matter', [static::class, 'filterParseFrontMatter']);
+        }
+
+        $this->assertTrue($is_dir_removed, 'the site content dir listener came off');
+        $this->assertTrue($is_parser_removed, 'the front matter listener came off');
+        $this->assertEmpty($draft_content, 'a draft is not shown');
+        $this->assertStringContainsString('Text of the published page.', $published_content);
+        $this->assertStringContainsString('Text of the page with no status.', $no_status_content);
+    }
+
+    /**
      * Renders the single-post page for one hash, with the listeners in place only for the call.
      * The web path filter stays, for tearDown to take off.
      * @param string|array $hash_id
