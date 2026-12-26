@@ -10,6 +10,7 @@ dj_requires_plugin: djebel-markdown
 $obj = Djebel_Plugin_Static_Content::getInstance();
 Dj_App_Hooks::addAction('app.core.init', [$obj, 'init']);
 Dj_App_Hooks::addFilter('app.plugin.static_content.page_file', [$obj, 'resolvePageFile']);
+Dj_App_Hooks::addFilter('app.plugin.static_content.published_urls', [$obj, 'addPublishedUrls']);
 
 class Djebel_Plugin_Static_Content
 {
@@ -225,6 +226,268 @@ class Djebel_Plugin_Static_Content
         }
 
         $page_rec['file'] = $real_file;
+
+        return $page_rec;
+    }
+
+    /**
+     * Adds every address a visitor can open: the published site pages, then each collection that a
+     * page shows, with its posts. No page code runs, and a draft is never among them.
+     * @param array $published_urls records of earlier listeners
+     * @param array $ctx
+     * @return array records with url (from the domain's root), title and type (page or post)
+     */
+    public function addPublishedUrls($published_urls, $ctx = [])
+    {
+        $published_urls = is_array($published_urls) ? $published_urls : [];
+        $page_recs = $this->getPublishedPages();
+        $collection_recs = $this->getPublishedCollections($page_recs);
+        $all_recs = array_merge($page_recs, $collection_recs);
+        $known_urls = [];
+
+        foreach ($all_recs as $published_rec) {
+            $url = $published_rec['url'];
+
+            if (empty($url) || isset($known_urls[$url])) {
+                continue;
+            }
+
+            $known_urls[$url] = 1;
+
+            $published_urls[] = [
+                'url' => $url,
+                'title' => $published_rec['title'],
+                'type' => $published_rec['type'],
+            ];
+        }
+
+        return $published_urls;
+    }
+
+    /**
+     * The site pages that open for a visitor.
+     * @return array records with file, url, title and type
+     */
+    public function getPublishedPages()
+    {
+        $page_recs = [];
+        $options_obj = Dj_App_Options::getInstance();
+
+        if ($options_obj->isDisabled('plugins.djebel-static-content.site_content_enabled')) {
+            return $page_recs;
+        }
+
+        $site_content_dir = $this->getSiteContentDir();
+
+        if (empty($site_content_dir)) {
+            return $page_recs;
+        }
+
+        $page_files = $this->scanMarkdownFiles($site_content_dir);
+        sort($page_files);
+
+        foreach ($page_files as $file) {
+            $page_slug = $this->getPageSlug($file, $site_content_dir);
+            $page_rec = $this->findContentFile($page_slug);
+
+            // Another file answers this address: page.md goes before page.html
+            if (empty($page_rec) || $page_rec['file'] != $file) {
+                continue;
+            }
+
+            $real_file = $this->getRealContentFile($file);
+
+            // A link to a file outside the content folders opens for nobody
+            if (empty($real_file)) {
+                continue;
+            }
+
+            $title = '';
+
+            if ($page_rec['ext'] == 'md') {
+                $parse_ctx = [ 'file' => $file, ];
+                $parse_res_obj = Dj_App_Hooks::applyFilter('app.plugins.markdown.parse_front_matter', '', $parse_ctx);
+
+                // Front matter nobody could read may be marking a draft
+                if (!is_object($parse_res_obj) || $parse_res_obj->isError()) {
+                    continue;
+                }
+
+                $meta = $parse_res_obj->meta;
+                $status = empty($meta['status']) ? self::STATUS_PUBLISHED : $meta['status'];
+
+                if ($status != self::STATUS_PUBLISHED) {
+                    continue;
+                }
+
+                $title = empty($meta['title']) ? '' : $meta['title'];
+            }
+
+            $published_rec = $this->buildPageRecord($file, $page_slug, $title);
+
+            // The home page leads the list; the rest follow by address
+            if ($page_slug == 'home') {
+                array_unshift($page_recs, $published_rec);
+            } else {
+                $page_recs[] = $published_rec;
+            }
+        }
+
+        return $page_recs;
+    }
+
+    /**
+     * The collections that the given pages and the theme's own pages show, each with its posts. The
+     * shortcode's params decide a post's address, so they are read from the page that holds it.
+     * @param array $page_recs published site pages
+     * @return array records with url, title and type
+     */
+    public function getPublishedCollections($page_recs)
+    {
+        $published_recs = [];
+
+        // djebel loads its theme code after app.core.init, and a sitemap asks before that
+        if (!class_exists('Dj_App_Themes')) {
+            $app_lib_dir = Dj_App_Config::cfg('app.sys.app_lib_dir');
+            require_once $app_lib_dir . '/themes.php';
+        }
+
+        $themes_obj = Dj_App_Themes::getInstance();
+        $theme_id = $themes_obj->getCurrentTheme();
+
+        if (!empty($theme_id)) {
+            $theme_pages_dir = $themes_obj->getThemesDir() . '/' . $theme_id . '/pages';
+            $theme_pages_dir = Dj_App_Hooks::applyFilter('app.themes.current_theme.pages_dir', $theme_pages_dir);
+            $theme_files = $this->scanMarkdownFiles($theme_pages_dir);
+            sort($theme_files);
+
+            foreach ($theme_files as $file) {
+                $page_slug = $this->getPageSlug($file, $theme_pages_dir);
+                $page_rec = $this->buildPageRecord($file, $page_slug);
+
+                // A theme's page may be there for other sites only; one that shows a collection is used
+                $page_rec['is_theme_page'] = true;
+                $page_recs[] = $page_rec;
+            }
+        }
+
+        foreach ($page_recs as $page_rec) {
+            $collections = $this->parseCollectionParams($page_rec['file']);
+
+            foreach ($collections as $collection_params) {
+                $content_data = $this->getContentData($collection_params);
+
+                if (empty($content_data)) {
+                    continue;
+                }
+
+                if (!empty($page_rec['is_theme_page'])) {
+                    $published_recs[] = $page_rec;
+                }
+
+                foreach ($content_data as $content_rec) {
+                    $published_recs[] = [
+                        'url' => $content_rec['url'],
+                        'title' => $content_rec['title'],
+                        'type' => 'post',
+                    ];
+                }
+            }
+        }
+
+        return $published_recs;
+    }
+
+    /**
+     * The params of each collection a page file shows, as its shortcodes give them.
+     * @param string $file
+     * @return array one params array per shortcode
+     */
+    public function parseCollectionParams($file)
+    {
+        $collections = [];
+        $read_res_obj = Dj_App_File_Util::read($file);
+
+        if ($read_res_obj->isError()) {
+            return $collections;
+        }
+
+        $content = $read_res_obj->output;
+
+        // Cheap check: most pages show no collection
+        if (stripos($content, '[djebel') === false) {
+            return $collections;
+        }
+
+        // Code samples show a shortcode without running it: ```[tag]```, `[tag]`
+        $content = preg_replace('#```.*?```|`[^`\n]*`#s', '', $content);
+
+        // The listing shortcode with its params, never the one for a single post.
+        // Matches: [djebel_static_content content_id="blog"], [djebel-static-content]
+        // Doesn't: [djebel_static_content_post content_id="blog"]
+        $regex = '#\[djebel[_\-]static[_\-]content(\s[^\]]*)?\]#i';
+
+        if (!preg_match_all($regex, $content, $matches)) {
+            return $collections;
+        }
+
+        $shortcode_obj = Dj_App_Shortcode::getInstance();
+
+        foreach ($matches[1] as $params_str) {
+            $collections[] = $shortcode_obj->parseShortcodeParams($params_str);
+        }
+
+        return $collections;
+    }
+
+    /**
+     * The address of a page file within its folder, without the extension: "features/tabs", and
+     * "docs" for docs/index.md.
+     * @param string $file
+     * @param string $pages_dir
+     * @return string
+     */
+    private function getPageSlug($file, $pages_dir)
+    {
+        $dir_len = strlen($pages_dir);
+        $page_slug = substr($file, $dir_len);
+        $page_slug = Dj_App_Util::removeSlash($page_slug, Dj_App_Util::FLAG_BOTH);
+        $page_slug = Dj_App_File_Util::removeExt($page_slug);
+
+        if (basename($page_slug) == 'index' && (strpos($page_slug, '/') !== false)) {
+            $page_slug = dirname($page_slug);
+        }
+
+        return $page_slug;
+    }
+
+    /**
+     * @param string $file
+     * @param string $page_slug
+     * @param string $title without one, the last part of the address in words
+     * @return array record with file, url, title and type
+     */
+    private function buildPageRecord($file, $page_slug, $title = '')
+    {
+        if (empty($title)) {
+            $title = basename($page_slug);
+            $title = str_replace([ '-', '_', ], ' ', $title);
+            $title = ucfirst($title);
+        }
+
+        $req_obj = Dj_App_Request::getInstance();
+        $rel_url = $page_slug == 'home' ? '/' : '/' . $page_slug;
+        $ctx = [ 'file' => $file, 'page_slug' => $page_slug, ];
+
+        $page_url = $req_obj->url($rel_url);
+        $page_url = Dj_App_Hooks::applyFilter('app.plugin.static_content.page_url', $page_url, $ctx);
+
+        $page_rec = [
+            'file' => $file,
+            'url' => $page_url,
+            'title' => $title,
+            'type' => 'page',
+        ];
 
         return $page_rec;
     }

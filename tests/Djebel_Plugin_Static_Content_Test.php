@@ -537,6 +537,96 @@ class Djebel_Plugin_Static_Content_Test extends TestCase
     }
 
     /**
+     * Points the theme lookup at the committed sample theme.
+     * @param string $themes_dir
+     * @return string
+     */
+    public static function filterThemesDir($themes_dir)
+    {
+        $themes_dir = __DIR__ . '/data/themes';
+
+        return $themes_dir;
+    }
+
+    /**
+     * @param string $theme_id
+     * @return string
+     */
+    public static function filterCurrentTheme($theme_id)
+    {
+        return 'sample';
+    }
+
+    /**
+     * Pins the whole list of addresses: published pages, an index file under its folder's name, the
+     * posts under the prefix that the page's shortcode gives, and a theme's page only when it shows
+     * a collection. A draft, a post with no hash and a shortcode in a code sample are left out.
+     */
+    public function testAddPublishedUrlsListsWhatAVisitorCanOpen()
+    {
+        Dj_App_Hooks::addFilter('app.plugin.static_content.site_content_dir', [static::class, 'filterSiteContentDir']);
+        Dj_App_Hooks::addFilter('app.themes.themes_dir', [static::class, 'filterThemesDir']);
+        Dj_App_Hooks::addFilter('app.themes.current_theme', [static::class, 'filterCurrentTheme']);
+
+        $earlier_rec = [ 'url' => '/shop', 'title' => 'Shop', 'type' => 'page', ];
+        $earlier_recs = [ $earlier_rec, ];
+        $call_args = [ $earlier_recs, ];
+
+        try {
+            $published_recs = $this->callOverCommittedPosts('addPublishedUrls', $call_args);
+        } finally {
+            $is_dir_removed = Dj_App_Hooks::removeFilter('app.plugin.static_content.site_content_dir', [static::class, 'filterSiteContentDir']);
+            $is_themes_removed = Dj_App_Hooks::removeFilter('app.themes.themes_dir', [static::class, 'filterThemesDir']);
+            $is_theme_removed = Dj_App_Hooks::removeFilter('app.themes.current_theme', [static::class, 'filterCurrentTheme']);
+        }
+
+        $this->assertTrue($is_dir_removed && $is_themes_removed && $is_theme_removed);
+        $this->assertSame($earlier_rec, $published_recs[0], 'an earlier listener keeps its address');
+        $this->assertSame('/', $published_recs[1]['url'], 'the home page leads the pages');
+
+        $types = [];
+
+        foreach ($published_recs as $published_rec) {
+            $this->assertNotEmpty($published_rec['title'], $published_rec['url']);
+            $url = $published_rec['url'];
+            $this->assertArrayNotHasKey($url, $types, 'each address is there once');
+            $types[$url] = $published_rec['type'];
+        }
+
+        $this->assertSame('page', $types['/published_page']);
+        $this->assertSame('page', $types['/no_status_page']);
+        $this->assertSame('page', $types['/guide']);
+        $this->assertSame('page', $types['/guide/articles']);
+        $this->assertSame('page', $types['/latest_news']);
+        $this->assertArrayNotHasKey('/draft_page', $types);
+        $this->assertArrayNotHasKey('/guide/index', $types);
+        $this->assertArrayNotHasKey('/unused', $types);
+
+        $urls = array_keys($types);
+        $all_urls = implode("\n", $urls);
+
+        $this->assertStringContainsString('/guide/articles/front-matter-hash-dj-abc123def456', $all_urls);
+        $this->assertStringContainsString('/news/front-matter-hash-dj-abc123def456', $all_urls);
+        $this->assertStringNotContainsString('introduction', $all_urls, 'a post with no hash has no page');
+        $this->assertStringNotContainsString('sample', $all_urls, 'a code sample shows no collection');
+    }
+
+    /**
+     * Pins that no Markdown page is listed when nothing can read its front matter: it may be a draft.
+     */
+    public function testGetPublishedPagesNeedsAParser()
+    {
+        Dj_App_Hooks::addFilter('app.core.request.web_path', [static::class, 'filterRootWebPath']);
+        Dj_App_Hooks::addFilter('app.plugin.static_content.site_content_dir', [static::class, 'filterSiteContentDir']);
+
+        $page_recs = $this->plugin_obj->getPublishedPages();
+        $is_dir_removed = Dj_App_Hooks::removeFilter('app.plugin.static_content.site_content_dir', [static::class, 'filterSiteContentDir']);
+
+        $this->assertTrue($is_dir_removed);
+        $this->assertEmpty($page_recs);
+    }
+
+    /**
      * Pins that only a post with a hash gets a link, since a post without one has no page to open.
      */
     public function testGetContentDataGivesAPostWithNoHashNoUrl()

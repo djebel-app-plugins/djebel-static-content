@@ -51,6 +51,7 @@ For example, `[djebel_static_content id="blog"]` reads from the `blog/` director
 - `app.plugin.static_content.render_single_content` - Filter single post HTML
 - `app.plugin.static_content.site_content_dir` - Change the site content dir (lang plugins hook this)
 - `app.plugin.static_content.page_file` - Give another plugin a published page's file, never a draft
+- `app.plugin.static_content.published_urls` - Give another plugin every address a visitor can open, never a draft
 - `app.plugin.static_content.scan_dirs` - Add extra directories to scan
 - `app.plugin.static_content.should_include_file` - Filter files during scan
 

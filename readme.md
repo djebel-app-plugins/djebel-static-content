@@ -192,6 +192,8 @@ djebel-static-content.site_content_enabled = 1
 | `app.plugin.static_content.content_extensions` | Reorder/add/remove file extensions |
 | `app.plugin.static_content.site_content_dir` | Change the site content dir (lang plugins hook this) |
 | `app.plugin.static_content.page_file` | Pass an empty array and a single `page_slug` in the context: letters, digits, `-` and `_`, so a page in a subfolder can't be named, though `guide/index.md` is found as `guide`. Returns `file` and `ext` for the first matching published page, or an empty array. A draft, a Markdown page whose front matter can't be read and a file outside the content folders are refused. No page code runs. |
+| `app.plugin.static_content.published_urls` | Pass an empty array. Returns a record for every address a visitor can open, with `url` (from the domain's root), `title` and `type` (`page` or `post`): the published site pages, and each collection that a page or a theme page shows, with its posts. A draft, a scheduled post, a post with no hash and a Markdown page whose front matter can't be read are left out. No page code runs. |
+| `app.plugin.static_content.page_url` | The address of one site page in that list, with `file` and `page_slug` in the context |
 | `app.plugin.static_content.data` | Modify content data before rendering |
 | `app.plugin.static_content.render_content` | Filter listing HTML |
 | `app.plugin.static_content.render_single_content` | Filter single post HTML |
